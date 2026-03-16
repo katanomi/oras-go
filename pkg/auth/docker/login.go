@@ -99,5 +99,18 @@ func (c *Client) login(settings *iface.LoginSettings) error {
 	}
 
 	// Store credential
-	return c.primaryCredentialsStore(hostname).Store(ctypes.AuthConfig(cred))
+	return c.primaryCredentialsStore(hostname).Store(toCLIAuthConfig(cred))
+}
+
+// toCLIAuthConfig converts registry auth config from docker/api to docker/cli type.
+// Explicit field mapping is used because the two structs can diverge across versions.
+func toCLIAuthConfig(auth apiregistry.AuthConfig) ctypes.AuthConfig {
+	return ctypes.AuthConfig{
+		Username:      auth.Username,
+		Password:      auth.Password,
+		Auth:          auth.Auth,
+		ServerAddress: auth.ServerAddress,
+		IdentityToken: auth.IdentityToken,
+		RegistryToken: auth.RegistryToken,
+	}
 }
