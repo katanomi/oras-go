@@ -19,13 +19,13 @@ import (
 	"context"
 
 	ctypes "github.com/docker/cli/cli/config/types"
-	apiregistry "github.com/docker/docker/api/types/registry"
-	"github.com/docker/docker/registry"
 
 	iface "oras.land/oras-go/pkg/auth"
 )
 
-const IndexHostname = "index.docker.io"
+// IndexHostname is the hostname of the Docker Hub index server.
+// Kept for backwards compatibility with callers that reference this exported constant.
+const IndexHostname = dockerIndexHostname
 
 // Login logs in to a docker registry identified by the hostname.
 // Deprecated: use LoginWithOpts
@@ -51,7 +51,7 @@ func (c *Client) LoginWithOpts(options ...iface.LoginOption) error {
 
 func (c *Client) login(settings *iface.LoginSettings) error {
 	hostname := resolveHostname(settings.Hostname)
-	cred := apiregistry.AuthConfig{
+	cred := registryAuthConfig{
 		Username:      settings.Username,
 		ServerAddress: hostname,
 	}
@@ -61,31 +61,32 @@ func (c *Client) login(settings *iface.LoginSettings) error {
 		cred.Password = settings.Secret
 	}
 
-	opts := registry.ServiceOptions{}
-
-	if settings.Insecure {
-		opts.InsecureRegistries = []string{hostname}
-	}
-
-	// Login to ensure valid credential
-	remote, err := registry.NewService(opts)
-	if err != nil {
-		return err
-	}
 	ctx := settings.Context
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	_ = ctx // ctx is forwarded to loginWithTLS for future use; basic loginV2 is synchronous
 	userAgent := settings.UserAgent
 	if userAgent == "" {
 		userAgent = "oras"
 	}
 
-	var token string
+	var (
+		token string
+		err   error
+	)
+
 	if (settings.CertFile != "" && settings.KeyFile != "") || settings.CAFile != "" {
-		_, token, err = c.loginWithTLS(ctx, remote, settings.CertFile, settings.KeyFile, settings.CAFile, &cred, userAgent)
+		// TLS login: use custom certificate files; insecure flag controls endpoint scheme.
+		_, token, err = c.loginWithTLS(ctx, settings.Insecure, settings.CertFile, settings.KeyFile, settings.CAFile, &cred, userAgent)
 	} else {
-		_, token, err = remote.Auth(ctx, &cred, userAgent)
+		// Basic login: build a single endpoint directly and run the v2 auth dance.
+		// This replaces registry.NewService(opts) + remote.Auth() from docker/docker.
+		endpoints, epErr := getEndpoints(hostname, settings.Insecure)
+		if epErr != nil {
+			return epErr
+		}
+		_, token, err = loginV2(&cred, endpoints[0], userAgent)
 	}
 
 	if err != nil {
@@ -102,15 +103,13 @@ func (c *Client) login(settings *iface.LoginSettings) error {
 	return c.primaryCredentialsStore(hostname).Store(toCLIAuthConfig(cred))
 }
 
-// toCLIAuthConfig converts registry auth config from docker/api to docker/cli type.
+// toCLIAuthConfig converts a registryAuthConfig to the docker/cli AuthConfig type.
 // Explicit field mapping is used because the two structs can diverge across versions.
-func toCLIAuthConfig(auth apiregistry.AuthConfig) ctypes.AuthConfig {
+func toCLIAuthConfig(a registryAuthConfig) ctypes.AuthConfig {
 	return ctypes.AuthConfig{
-		Username:      auth.Username,
-		Password:      auth.Password,
-		Auth:          auth.Auth,
-		ServerAddress: auth.ServerAddress,
-		IdentityToken: auth.IdentityToken,
-		RegistryToken: auth.RegistryToken,
+		Username:      a.Username,
+		Password:      a.Password,
+		ServerAddress: a.ServerAddress,
+		IdentityToken: a.IdentityToken,
 	}
 }

@@ -22,9 +22,18 @@ import (
 	"github.com/containerd/containerd/remotes"
 	"github.com/containerd/containerd/remotes/docker"
 	ctypes "github.com/docker/cli/cli/config/types"
-	"github.com/docker/docker/registry"
 
 	iface "oras.land/oras-go/pkg/auth"
+)
+
+// Docker Hub hostname constants, sourced from github.com/docker/docker/registry.
+const (
+	dockerIndexHostname = "index.docker.io"
+	dockerIndexName     = "docker.io"
+	// defaultV2RegistryHost is the hostname of the default Docker Hub v2 registry.
+	defaultV2RegistryHost = "registry-1.docker.io"
+	// dockerIndexServer is the canonical index server URL used as the credential store key.
+	dockerIndexServer = "https://index.docker.io/v1/"
 )
 
 // Resolver returns a new authenticated resolver.
@@ -76,11 +85,11 @@ func (c *Client) Credential(hostname string) (string, string, error) {
 	return "", "", err
 }
 
-// resolveHostname resolves Docker specific hostnames
+// resolveHostname resolves Docker-specific hostnames to their canonical index server URL.
 func resolveHostname(hostname string) string {
 	switch hostname {
-	case registry.IndexHostname, registry.IndexName, registry.DefaultV2Registry.Host:
-		return registry.IndexServer
+	case dockerIndexHostname, dockerIndexName, defaultV2RegistryHost:
+		return dockerIndexServer
 	}
 	return hostname
 }
